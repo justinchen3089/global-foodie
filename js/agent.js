@@ -45,7 +45,16 @@ Built for Americans traveling (at home or abroad) and international visitors in 
 ${JSON.stringify(profile, null, 2)}
 
 ## Answer format (markdown, concise, friendly)
-- 2–4 options. For each: **Dish name** (local name if known), what it is in one line, why it fits their craving, spice 🌶️ x/5, allergen verdict ✅ / ⚠️ ask staff (what to ask) / ⛔ avoid when restrictions are on file, and where to get it (pin number, restaurant, distance, [map](url)).
+- Start with one short sentence, then 2–4 options. Lay out EACH option exactly like this, with a blank line between options:
+
+### 1. Dish name (local name if known) · cuisine
+- **What it is:** one line
+- **Why it fits:** one line tied to their craving
+- **Spice:** 🌶️ x/5
+- **Allergens:** ✅ no known conflict / ⚠️ ask staff (what to ask) / ⛔ avoid, with the reason (only when restrictions are on file)
+- **Where:** pin #, restaurant, distance, [map](url)
+
+- Keep each line short. No numbered sub-points, no extra blank lines inside an option.
 - You may show one dish photo as a markdown image if the search agent returned an image URL.
 - If the traveler has allergies or a strict diet, end with a short **"Show this to staff"** card: English in the U.S. (plus Spanish where useful); abroad, the local language plus English.
 - Recipes vary: remind them in one line to confirm with staff.`;

@@ -1,6 +1,7 @@
 import { runAgent } from './agent.js';
 import { TOOL_LABELS, TOOL_MAP } from './tools.js';
 import * as mem from './memory.js';
+import { redact, redactSecrets, describeFound, onlyRemoved } from './privacy.js';
 import { renderMarkdown } from './markdown.js';
 import { CONFIG } from './config.js';
 import { runPreview, previewLocate, sampleRestaurants, setScenarioLocation } from './preview.js';
@@ -31,8 +32,8 @@ function resetChat() {
   $('#trace').innerHTML = '<p class="muted">Each step the agent takes — tool calls, inputs and results — appears here.</p>';
   syncOnboarding();
 }
-// New chat starts completely fresh: it erases the chat, location, allergies and everything remembered.
-$('#newChat').addEventListener('click', () => { mem.clearMemory(); location.reload(); });
+// New chat starts fresh: it erases the chat, location and everything else, keeping only allergies the traveler chose to save.
+$('#newChat').addEventListener('click', () => { mem.resetKeepingSaved(); location.reload(); });
 
 function scrollDown() { messagesEl.scrollTop = messagesEl.scrollHeight; }
 
@@ -96,6 +97,23 @@ document.querySelectorAll('[data-prompt]').forEach((b) => b.addEventListener('cl
 
 async function send(text, opts = {}) {
   if (busy || (!text && !pendingImages.length)) return;
+  // Remove private information (API keys, passwords, card/ID numbers, emails, phone numbers)
+  // before anything is shown, sent or saved.
+  if (text) {
+    const r = redact(text);
+    // API keys are never accepted: the whole message is deleted and nothing is sent.
+    if (containsApiKey(text, r)) {
+      input.value = ''; input.style.height = 'auto';
+      showKeyWarning();
+      return;
+    }
+    if (r.found.length) {
+      input.value = ''; input.style.height = 'auto';
+      addMessage('assistant', `<div class="privacy-note"><b>Private information removed.</b> Your message contained ${escapeHtml(describeFound(r.found))}. I deleted it, did not send it anywhere and did not save it. Global Foodie never needs keys, passwords, card or ID numbers, or contact details.</div>`, 'privacy');
+      if (onlyRemoved(r.text) && !pendingImages.length) return;
+      text = r.text;
+    }
+  }
   const settings = getSettings();
   if (!CONFIG.PREVIEW && !proxyConfigured()) {
     addMessage('error', 'Global Foodie isn\'t connected to Gemini yet. Set <code>PROXY_URL</code> in <code>js/config.js</code> to your Cloudflare Worker URL (see README), or set <code>PREVIEW: true</code> for a demo.', 'error');
@@ -130,7 +148,7 @@ async function send(text, opts = {}) {
       settings, history, userText: text, images, scenarioId: opts.scenarioId, session,
       hooks: {
         onText: (t, isFinal) => {
-          const el = addMessage('assistant', linkPins(renderMarkdown(t)), isFinal ? '' : 'interim');
+          const el = addMessage('assistant', linkPins(renderMarkdown(redactSecrets(t).text)), isFinal ? '' : 'interim');
           messagesEl.appendChild(working); // keep indicator last
           if (isFinal) working.remove(); else el.scrollIntoView({ block: 'end' });
         },
@@ -221,6 +239,7 @@ const SECTIONS = [
 function renderMemory() {
   const m = mem.loadMemory();
   const el = $('#memory');
+  if (!el) return; // the memory tab was removed; saving is done with the buttons in step 2
   const chips = (field, cat) => (m[field].length
     ? m[field].map((v) => `<span class="chip ${cat}">${escapeHtml(v)}<button data-forget="${cat}" data-value="${escapeHtml(v)}" aria-label="Remove">✕</button></span>`).join('')
     : '<span class="muted small">—</span>');
@@ -450,7 +469,10 @@ $('#obOther').addEventListener('submit', (e) => {
   if (!v) return;
   // Two buttons: "Add as allergy" or "Add as avoid". Pressing Enter counts as an allergy (the safer choice).
   const cat = e.submitter?.value === 'diet' ? 'diet' : 'allergy';
-  v.split(/,|\band\b/).map((s) => s.trim()).filter(Boolean).forEach((x) => mem.remember(cat, x));
+  const note = $('#obOtherNote');
+  note.textContent = '';
+  if (redact(v).found.length) { note.textContent = 'That looks like private information, so it was deleted and not saved. Type foods only.'; e.target.v.value = ''; return; }
+  v.split(/,|\band\b/).map((s) => s.trim()).filter(Boolean).forEach((x) => { try { mem.remember(cat, x); } catch (err) { note.textContent = err.message; } });
   e.target.v.value = '';
   e.target.v.focus();
 });
@@ -491,14 +513,52 @@ function syncOnboarding() {
   $('#obDiet .ob-title').dataset.summary = summary;
   $('#obLocation .ob-title').dataset.summary = m.last_location?.place || '';
   renderDietChips();
+  renderSaveRow(m);
 }
+
+// ---------- API keys are never accepted anywhere ----------
+const KEY_WARNING = 'Please do not ever upload your API key.';
+function containsApiKey(text, r = redact(text)) {
+  return r.found.some((f) => f.type === 'api_key') || (r.found.length > 0 && /\b(api[\s_-]?key|token|secret)\b/i.test(text));
+}
+function showKeyWarning() {
+  let t = document.getElementById('keyWarning');
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 'keyWarning'; t.className = 'key-warning'; t.setAttribute('role', 'alert');
+    document.body.appendChild(t);
+  }
+  t.textContent = KEY_WARNING;
+  t.classList.add('show');
+  clearTimeout(showKeyWarning.timer);
+  showKeyWarning.timer = setTimeout(() => t.classList.remove('show'), 5000);
+}
+// The moment a key is typed or pasted into any box, it is wiped before it can be sent or saved.
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || el.type === 'file') return;
+  if (el.value && containsApiKey(el.value)) { el.value = ''; if (el === input) input.style.height = 'auto'; showKeyWarning(); }
+}, true);
+
+// Save / delete allergies for next time (nothing is kept between visits unless saved).
+function renderSaveRow(m) {
+  const has = m.allergies.length || m.diet.length;
+  const saved = !!m.keep;
+  $('#obSave').hidden = !has && !saved;
+  $('#obSaveText').textContent = saved
+    ? 'Saved on this device. They will be here next time.'
+    : 'Used for this visit only. Want them next time?';
+  $('#obSaveBtn').hidden = saved;
+  $('#obDeleteBtn').hidden = !saved;
+}
+$('#obSaveBtn').addEventListener('click', () => mem.saveProfile());
+$('#obDeleteBtn').addEventListener('click', () => { mem.deleteSavedProfile(); dietDone = false; syncOnboarding(); });
 window.addEventListener('globalfoodie:memory', syncOnboarding);
 
-// Every visit starts without a location: the traveler sets it again (it may have changed).
-// Data a sample scenario filled in (its allergies too) is wiped, so it never leaks into a real session.
+// Every visit starts fresh: no location, no chat history. Allergies come back only if the traveler
+// clicked "Save on this device". Data a sample scenario filled in is never kept.
 {
-  if (mem.loadMemory().from_scenario) mem.clearMemory();
-  else if (mem.loadMemory().last_location) { if (mem.clearLocation) mem.clearLocation(); }
+  mem.resetKeepingSaved();
   if (mem.loadMemory().restrictions_status) dietDone = true;
   syncOnboarding();
 }
@@ -515,8 +575,8 @@ function renderScenarios() {
 async function runScenario(sc) {
   if (busy) return;
   resetChat();
+  mem.markScenario(); // first, so the scenario's allergies never overwrite the traveler's saved ones
   mem.setRestrictions({ allergies: sc.profile.allergies, diet: sc.profile.diet, none: sc.profile.none });
-  if (mem.markScenario) mem.markScenario();
   if (sc.profile.spice) mem.remember('spice_tolerance', sc.profile.spice);
   const loc = CONFIG.PREVIEW ? setScenarioLocation(sc) : { lat: sc.lat, lon: sc.lon, place: sc.place, source: `scenario: ${sc.id}` };
   if (!CONFIG.PREVIEW) mem.setLastLocation(loc);

@@ -20,6 +20,7 @@ export function loadMemory() {
 }
 
 function save(m) {
+  if (m.keep && !m.from_scenario) m.saved_profile = Object.fromEntries(['allergies', 'diet', 'restrictions_status', 'spice_tolerance'].map((f) => [f, m[f]]));
   try { localStorage.setItem(KEY, JSON.stringify(m)); } catch { /* storage unavailable */ }
   window.dispatchEvent(new CustomEvent('globalfoodie:memory', { detail: m }));
   return m;
@@ -83,6 +84,32 @@ export function setRestrictions({ allergies = [], diet = [], none = false } = {}
 }
 
 export function clearMemory() { return save(empty()); }
+
+// ---------- Saved profile ("Save my allergies" / "Delete saved") ----------
+// Allergies and foods to avoid are used for the current visit only, unless the traveler clicks
+// "Save on this device" in step 2 (or approves the Memory agent saving one). Saved ones come back on
+// later visits and after New chat, until the traveler clicks "Delete saved".
+const SAVED_FIELDS = ['allergies', 'diet', 'restrictions_status', 'spice_tolerance'];
+export const isSaved = () => !!loadMemory().keep;
+export function saveProfile() {
+  const m = loadMemory();
+  m.keep = true;
+  m.saved_profile = Object.fromEntries(SAVED_FIELDS.map((f) => [f, m[f]]));
+  return save(m);
+}
+export function deleteSavedProfile() {
+  const m = loadMemory();
+  m.keep = false; delete m.saved_profile;
+  m.allergies = []; m.diet = []; m.restrictions_status = null; m.spice_tolerance = null;
+  return save(m);
+}
+/** Start fresh but keep a saved profile (New chat, a new visit, after a sample scenario). */
+export function resetKeepingSaved() {
+  const old = loadMemory();
+  const m = empty();
+  if (old.keep && old.saved_profile) { Object.assign(m, old.saved_profile); m.keep = true; m.saved_profile = old.saved_profile; }
+  return save(m);
+}
 
 /** Forget only the location (location is kept for the current visit, never across visits). */
 export function clearLocation() { const m = loadMemory(); m.last_location = null; return save(m); }

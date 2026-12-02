@@ -54,15 +54,31 @@ export function renderMarkdown(src) {
     }
 
     if (/^\s*([-*•]|\d+[.)])\s+/.test(line)) {
+      // Lists, with one level of nesting: indented bullets under an item become its own sub-list
+      // (e.g. a dish with "What it is / Why it fits / Spice" lines under it).
+      const BULLET = /^(\s*)([-*•]|\d+[.)])\s+/;
+      const baseIndent = line.match(BULLET)[1].length;
       const ordered = /^\s*\d+[.)]/.test(line);
       const items = [];
-      while (i < lines.length && (/^\s*([-*•]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
-        const l = lines[i++];
-        if (/^\s*([-*•]|\d+[.)])\s+/.test(l)) items.push(l.replace(/^\s*([-*•]|\d+[.)])\s+/, ''));
-        else items[items.length - 1] += '<br>' + l.trim();
+      while (i < lines.length) {
+        const l = lines[i];
+        const bm = l.match(BULLET);
+        if (bm && bm[1].length <= baseIndent + 1) { items.push({ text: l.replace(BULLET, ''), subs: [] }); i++; continue; }
+        if (bm && items.length) { items[items.length - 1].subs.push(l.replace(BULLET, '')); i++; continue; }
+        if (/^\s{2,}\S/.test(l) && items.length) {
+          const last = items[items.length - 1];
+          if (last.subs.length) last.subs[last.subs.length - 1] += '<br>' + l.trim(); else last.text += '<br>' + l.trim();
+          i++; continue;
+        }
+        // A blank line followed by more of the same list keeps the list going.
+        if (!l.trim() && i + 1 < lines.length && BULLET.test(lines[i + 1]) && lines[i + 1].match(BULLET)[1].length > baseIndent + 1 && items.length) { i++; continue; }
+        break;
       }
       const tag = ordered ? 'ol' : 'ul';
-      out.push(`<${tag}>${items.map((it) => `<li>${inline(it).replace(/&lt;br&gt;/g, '<br>')}</li>`).join('')}</${tag}>`);
+      const li = (t) => inline(t).replace(/&lt;br&gt;/g, '<br>');
+      const hasSubs = items.some((it) => it.subs.length);
+      const start = ordered ? parseInt(line.trim(), 10) : 1;
+      out.push(`<${tag}${hasSubs ? ' class="spaced"' : ''}${ordered && start > 1 ? ` start="${start}"` : ''}>${items.map((it) => `<li>${li(it.text)}${it.subs.length ? `<ul class="sub">${it.subs.map((x) => `<li>${li(x)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</${tag}>`);
       continue;
     }
 

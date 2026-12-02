@@ -293,7 +293,12 @@ export const TOOLS = [
       },
       required: ['category', 'value'],
     },
-    async run({ category, value }) { mem.remember(category, value); return { saved: true, category, value }; },
+    async run({ category, value }) {
+      mem.remember(category, value);
+      // The traveler approved this save, so keep their allergies and diet for next time too.
+      if (['allergy', 'diet', 'spice_tolerance'].includes(category)) mem.saveProfile();
+      return { saved: true, category, value, kept_for_next_visit: true };
+    },
   },
   {
     name: 'forget',
