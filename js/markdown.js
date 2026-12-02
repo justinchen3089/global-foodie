@@ -1,11 +1,24 @@
 // Tiny, safe markdown renderer (headings, lists, tables, quotes, images, links, bold/italic, code).
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Exfiltration guard: the model's text can be steered by untrusted content (web pages, map data,
+// menu photos). An image loads with no click, and a link can carry data in its address, so only
+// these well-known hosts become images or clickable links. Anything else is shown as plain text.
+const IMAGE_HOSTS = ['upload.wikimedia.org'];
+const LINK_HOSTS = ['google.com', 'maps.google.com', 'goo.gl', 'openstreetmap.org', 'wikipedia.org', 'wikimedia.org', 'justinchen3089.github.io'];
+const hostOk = (url, hosts) => {
+  try { const h = new URL(url.replace(/&amp;/g, '&')).hostname.toLowerCase(); return hosts.some((d) => h === d || h.endsWith('.' + d)); }
+  catch { return false; }
+};
+const hostOf = (url) => { try { return new URL(url.replace(/&amp;/g, '&')).hostname; } catch { return 'link'; } };
+
 function inline(s) {
   return esc(s)
     .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" referrerpolicy="no-referrer">')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g, (m, alt, url) => (hostOk(url, IMAGE_HOSTS)
+      ? `<img src="${url}" alt="${alt}" loading="lazy" referrerpolicy="no-referrer">` : (alt ? `[image: ${alt}]` : '')))
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, text, url) => (hostOk(url, LINK_HOSTS)
+      ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>` : `${text} (${hostOf(url)})`))
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
     .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
